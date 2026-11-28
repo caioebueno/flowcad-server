@@ -96,7 +96,9 @@ export class AnthropicUpstream implements Upstream {
   private readonly client: Anthropic;
 
   constructor(apiKey: string) {
-    this.client = new Anthropic({ apiKey, maxRetries: 2 });
+    // The SDK's own spans would land as separate traces next to ours (see
+    // telemetry/tracing.ts) and double the token and cost totals in Phoenix.
+    this.client = new Anthropic({ apiKey, maxRetries: 2, openTelemetry: false });
   }
 
   async stream(params: UpstreamParams, signal: AbortSignal) {
