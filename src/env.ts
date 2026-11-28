@@ -57,6 +57,16 @@ const EnvSchema = z.object({
   /** Blob bytes each account may keep (default 5 GB) and the largest single file (default 512 MB). */
   STORAGE_QUOTA_BYTES: z.coerce.number().int().positive().default(5 * 1024 ** 3),
   BLOB_MAX_BYTES: z.coerce.number().int().positive().default(512 * 1024 ** 2),
+  /**
+   * Tracing: Arize Phoenix's base URL (e.g. http://phoenix.railway.internal:6006).
+   * Each agent turn is sent as an OpenTelemetry trace to <url>/v1/traces.
+   * Unset, tracing is off.
+   */
+  PHOENIX_COLLECTOR_ENDPOINT: z.preprocess((v) => (v === "" ? undefined : v), z.url().optional()),
+  /** Phoenix's system API key, when its authentication is on. */
+  PHOENIX_API_KEY: z.preprocess((v) => (v === "" ? undefined : v), z.string().optional()),
+  /** The Phoenix project the traces land in. */
+  PHOENIX_PROJECT_NAME: z.string().default("keel"),
   /** App Attest is phase 2. "off" accepts requests without an assertion. */
   APP_ATTEST_MODE: z.enum(["off", "enforce"]).default("off"),
 });

@@ -18,9 +18,20 @@ import { BraveSearch, CombinedSearch, GitHubStepSearch, SearxngSearch, type Sear
 import { PostgresBlobStore, S3BlobStore } from "./storage/blobStore.js";
 
 import { WorkOSProvider } from "./auth/sso.js";
+import { startTracing } from "./telemetry/tracing.js";
 
 
 const env = loadEnv();
+const tracing = env.PHOENIX_COLLECTOR_ENDPOINT
+  ? startTracing({
+      endpoint: env.PHOENIX_COLLECTOR_ENDPOINT,
+      apiKey: env.PHOENIX_API_KEY,
+      projectName: env.PHOENIX_PROJECT_NAME,
+      environment: env.NODE_ENV,
+    })
+  : null;
+if (tracing) log.info("tracing", { endpoint: env.PHOENIX_COLLECTOR_ENDPOINT, project: env.PHOENIX_PROJECT_NAME });
+else log.warn("tracing_disabled", { reason: "PHOENIX_COLLECTOR_ENDPOINT not set" });
 const sql = connect(env.DATABASE_URL);
 
 // Migrate on boot so the schema never depends on the host running a
@@ -104,6 +115,8 @@ for (const sig of ["SIGINT", "SIGTERM"] as const) {
     closing = true;
     log.info("shutting_down", { signal: sig });
     server.close(async () => {
+      // Sends the spans still queued, so the last turns before a deploy aren't lost.
+      await tracing?.shutdown().catch(() => {});
       await sql.end({ timeout: 5 });
       process.exit(0);
     });

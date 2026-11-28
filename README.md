@@ -93,6 +93,9 @@ in-flight streams 300 seconds to finish when a deploy replaces an instance.
      `S3_BUCKET`, `S3_ENDPOINT`, `S3_REGION`, `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY` from its
      credentials. Without them, files are stored in Postgres. `STORAGE_QUOTA_BYTES` and
      `BLOB_MAX_BYTES` change the 5 GB per account and 512 MB per file limits
+   - For tracing agent turns: `PHOENIX_COLLECTOR_ENDPOINT` (Phoenix's private address, for example
+     `http://phoenix.railway.internal:6006`), `PHOENIX_API_KEY` and optionally `PHOENIX_PROJECT_NAME`
+     (default `keel`). See [docs/phoenix.md](docs/phoenix.md). Without them, tracing is off
 3. Generate a public domain under the service's Networking settings, or attach `api.keel.app`.
 4. In Stripe: create a **Keel Pro** product with a $39 monthly and a $390 yearly recurring price,
    and a **Keel AI credits** product with a one-time $10 price for 1,000 credits (the three ids
