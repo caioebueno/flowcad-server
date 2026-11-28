@@ -2,6 +2,8 @@ import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { SpanStatusCode, trace } from "@opentelemetry/api";
 import { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider, type ReadableSpan } from "@opentelemetry/sdk-trace";
 import { ApiError } from "../src/errors.js";
+import { AnthropicUpstream } from "../src/proxy/upstream.js";
+import { SelfHostedUpstream } from "../src/proxy/selfHosted.js";
 import { authed, FakeUpstream, makeApp, readSse, signIn, textReply, turnBody } from "./helpers.js";
 
 const exporter = new InMemorySpanExporter();
@@ -97,5 +99,12 @@ describe("turn traces", () => {
     expect(text).not.toContain("You are Keel");
     expect(text).not.toContain("Hello");
     expect(text).not.toContain("proj-1");
+  });
+
+  it("keeps the Anthropic SDK's own spans off, so tokens and cost aren't counted twice", () => {
+    for (const u of [new AnthropicUpstream("sk-test"), new SelfHostedUpstream("https://vllm.example", "t")]) {
+      const client = (u as unknown as { client: { _tracer: unknown } }).client;
+      expect(client._tracer).toBeUndefined();
+    }
   });
 });

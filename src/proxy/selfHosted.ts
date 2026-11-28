@@ -95,6 +95,8 @@ export class SelfHostedUpstream implements Upstream {
       apiKey: null,
       authToken: token || "none",
       maxRetries: 0,
+      // Turns are traced by telemetry/tracing.ts, not by the SDK.
+      openTelemetry: false,
       timeout: 20_000,
     });
   }
