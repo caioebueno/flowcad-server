@@ -16,6 +16,7 @@ import { packsAvailable } from "../billing/entitlement.js";
 import { log } from "../logger.js";
 import type { LoadedConfig } from "../config/store.js";
 import type { Plan } from "../billing/plans.js";
+import { TurnTrace, type AttemptSpan, type RouteReason } from "../telemetry/tracing.js";
 
 /** Hard ceiling on bytes read; the config limit (2 MB by default) is checked after. */
 const HARD_BODY_LIMIT = 8 * 1024 * 1024;
@@ -38,10 +39,12 @@ interface Prepared {
   selfProfile: TaskProfile | null;
   /** The ladder rung this turn runs at; null when tiered routing is off or the app sent none. */
   tier: Tier | null;
+  /** Why the turn goes where it goes, for the trace. */
+  routeReason: RouteReason;
 }
 
 /** Steps 1 to 3 of the proxy: size, shape, profile, plan and credits. */
-async function prepare(c: Context<AppEnv>, deps: Deps): Promise<Prepared> {
+async function prepare(c: Context<AppEnv>, deps: Deps, turnTrace: TurnTrace, kind: "turn" | "keepwarm"): Promise<Prepared> {
   const config = await deps.config.current();
   const text = await c.req.text();
   const bodyBytes = Buffer.byteLength(text);
@@ -61,9 +64,10 @@ async function prepare(c: Context<AppEnv>, deps: Deps): Promise<Prepared> {
     throw new ApiError(400, "invalid_request", "Request body is invalid", { issues });
   }
   const body = parsed.data;
+  const { accountId } = c.get("auth");
+  turnTrace.identify({ accountId, runId: body.runId, threadId: body.threadId, turnIndex: body.turnIndex, taskType: body.taskType, kind });
   const typeProfile = checkAgainstProfile(body, config.doc);
 
-  const { accountId } = c.get("auth");
   const plan = await deps.plans.planFor(accountId, config.doc);
   // AI needs Pro, a trial, or a Free account's starter credits (Keel Make spec §9.1). With starter credits
   // turned off, Free accounts see the upgrade sheet, not the allowance sheet.
@@ -74,7 +78,17 @@ async function prepare(c: Context<AppEnv>, deps: Deps): Promise<Prepared> {
   // A self-hosted model that just failed to start a turn is skipped for a while, so turns don't each wait for it.
   const selfUp = deps.selfHosted && !selfHostedIsDown(deps.selfHosted) ? selfHostedProfile(config.doc, plan, body.taskType) : null;
   const { tier, profile, selfProfile } = routeTurn(config.doc, body, typeProfile, selfUp);
-  return { body, bodyBytes, config, plan, period, usedMicros: balance.monthlyUsedMicros, extraMicros: balance.extraMicros, profile, selfProfile, tier };
+  const routeReason: RouteReason =
+    tier === "mid" || tier === "top"
+      ? `tier_${tier}`
+      : selfProfile
+        ? "self_hosted_first"
+        : !deps.selfHosted
+          ? "self_hosted_off"
+          : selfHostedIsDown(deps.selfHosted)
+            ? "cooldown_skip"
+            : "self_hosted_not_live";
+  return { body, bodyBytes, config, plan, period, usedMicros: balance.monthlyUsedMicros, extraMicros: balance.extraMicros, profile, selfProfile, tier, routeReason };
 }
 
 const creditsExhausted = (deps: Deps, period: CreditPeriod) =>
@@ -131,21 +145,42 @@ async function startTurn(
   prepared: Pick<Prepared, "body" | "profile" | "selfProfile" | "config">,
   signal: AbortSignal,
   accountId: string,
-): Promise<{ events: AsyncIterable<StreamEvent>; served: TaskProfile }> {
+  turnTrace: TurnTrace,
+): Promise<{ events: AsyncIterable<StreamEvent>; served: TaskProfile; attempt: AttemptSpan; attempts: number }> {
   const { body, profile, selfProfile } = prepared;
+  let attempts = 0;
   if (selfProfile && deps.selfHosted) {
+    const params = paramsFor(selfProfile, body);
+    const attempt = turnTrace.attempt(selfProfile.model, attemptParams(params));
+    attempts += 1;
     try {
-      return { events: await deps.selfHosted.stream(paramsFor(selfProfile, body), signal), served: selfProfile };
+      return { events: await deps.selfHosted.stream(params, signal), served: selfProfile, attempt, attempts };
     } catch (err) {
       const code = err instanceof ApiError ? err.code : "unknown";
+      attempt.failed(code);
+      turnTrace.rerouted("self_hosted_error");
       log.warn("self_hosted_unavailable", { account: accountId, run: body.runId, code });
       const routing = prepared.config.doc.routing;
       if (routing?.tiers) markSelfHostedDown(deps.selfHosted, routing.selfHostedCooldownSeconds);
     }
   }
   const claudeBody = { ...body, request: dropSelfHostedThinking(body.request) };
-  // Throws ApiError (502/503/413) before any byte is sent to the app.
-  return { events: await deps.upstream.stream(paramsFor(profile, claudeBody), signal), served: profile };
+  const params = paramsFor(profile, claudeBody);
+  const attempt = turnTrace.attempt(profile.model, attemptParams(params));
+  attempts += 1;
+  try {
+    // Throws ApiError (502/503/413) before any byte is sent to the app.
+    return { events: await deps.upstream.stream(params, signal), served: profile, attempt, attempts };
+  } catch (err) {
+    attempt.failed(err instanceof ApiError ? err.code : "unknown");
+    throw err;
+  }
+}
+
+/** The request options worth seeing in a trace: no prompt, no tools. */
+function attemptParams(params: UpstreamParams): { maxOutputTokens?: number; effort?: string } {
+  const p = params as unknown as { max_tokens?: number; output_config?: { effort?: string } };
+  return { maxOutputTokens: p.max_tokens, effort: p.output_config?.effort };
 }
 
 export function proxyRoutes(deps: Deps) {
@@ -158,13 +193,31 @@ export function proxyRoutes(deps: Deps) {
   });
 
   app.post("/turn", limit, requireAttestation(deps), async (c) => {
+    const turnTrace = new TurnTrace("turn");
+    try {
+      return await turn(c, turnTrace);
+    } catch (err) {
+      turnTrace.failed(err);
+      throw err;
+    }
+  });
+
+  async function turn(c: Context<AppEnv>, turnTrace: TurnTrace) {
     const started = Date.now();
-    const prepared = await prepare(c, deps);
+    const prepared = await prepare(c, deps, turnTrace, "turn");
     const { body, config, period, usedMicros, extraMicros } = prepared;
     const { accountId, deviceId } = c.get("auth");
     const limits = config.doc.limits;
 
     const hashedProject = projectHash(deps.projectHashSalt, accountId, body.projectId);
+    turnTrace.routed({
+      reason: prepared.routeReason,
+      tierRequested: body.tier ?? null,
+      tier: prepared.tier,
+      escalatedFrom: body.escalatedFrom ?? null,
+      configVersion: config.version,
+      projectHash: hashedProject,
+    });
 
     // Admit the turn and hold back what it could cost, so turns sent at the
     // same time can't spend credits the account doesn't have (see reserveTurn).
@@ -190,6 +243,7 @@ export function proxyRoutes(deps: Deps) {
     }
     if (!reservation.ok) {
       const runLimit = reservation.limit;
+      turnTrace.failed({ code: "run_limit_reached" });
       return streamSSE(c, async (s) => {
         await s.writeSSE({
           event: "keel.error",
@@ -208,13 +262,13 @@ export function proxyRoutes(deps: Deps) {
     const abort = new AbortController();
     let startedTurn: Awaited<ReturnType<typeof startTurn>>;
     try {
-      startedTurn = await startTurn(deps, prepared, abort.signal, accountId);
+      startedTurn = await startTurn(deps, prepared, abort.signal, accountId, turnTrace);
     } catch (err) {
       // Nothing was generated, so nothing is held or charged.
       await releaseTurn(deps.sql, accountId, reservationId).catch(() => {});
       throw err;
     }
-    const { events, served: profile } = startedTurn;
+    const { events, served: profile, attempt } = startedTurn;
     const upstreamStartedMs = Date.now() - started;
 
     return streamSSE(c, async (s) => {
@@ -231,11 +285,15 @@ export function proxyRoutes(deps: Deps) {
         const usage = new StreamUsage(maxOut);
         let stopReason: string | null = null;
         let failed = false;
+        let failedCode: string | null = null;
         let firstTokenMs: number | null = null;
 
         try {
           for await (const event of events as AsyncIterable<StreamEvent>) {
-            if (firstTokenMs === null && event.type === "content_block_delta") firstTokenMs = Date.now() - started;
+            if (firstTokenMs === null && event.type === "content_block_delta") {
+              firstTokenMs = Date.now() - started;
+              attempt.firstToken();
+            }
             usage.observe(event as never);
             await s.writeSSE({ event: event.type, data: JSON.stringify(event) });
             if (s.aborted) break;
@@ -248,6 +306,7 @@ export function proxyRoutes(deps: Deps) {
             failed = true;
             stopReason = "upstream_error";
             const mapped = mapUpstreamError(err);
+            failedCode = mapped.code;
             log.warn("stream_failed", { account: accountId, run: body.runId, code: mapped.code });
             await s.writeSSE({
               event: "keel.error",
@@ -260,6 +319,10 @@ export function proxyRoutes(deps: Deps) {
         // Whatever happened, Anthropic billed what it produced, so it is recorded.
         const priced = priceUsage(config.doc, profile.model, usage.raw);
         const latencyMs = Date.now() - started;
+        const traced = { model: profile.model, priced, stopReason, toolCalled: usage.toolCalled };
+        if (failedCode) attempt.failed(failedCode);
+        else attempt.succeeded(traced);
+        turnTrace.finished({ ...traced, latencyMs, firstTokenMs, attempts: startedTurn.attempts });
         const after = await recordUsage(
           deps.sql,
           {
@@ -346,18 +409,31 @@ export function proxyRoutes(deps: Deps) {
         }
       } finally {
         clearInterval(heartbeat);
+        // Ends the spans if anything above threw (no-op when they already ended).
+        turnTrace.failed({ code: "internal_error" });
       }
     });
-  });
+  }
 
   app.post("/keepwarm", limit, requireAttestation(deps), async (c) => {
+    const turnTrace = new TurnTrace("keepwarm");
+    try {
+      return await keepwarm(c, turnTrace);
+    } catch (err) {
+      turnTrace.failed(err);
+      throw err;
+    }
+  });
+
+  async function keepwarm(c: Context<AppEnv>, turnTrace: TurnTrace) {
     const started = Date.now();
-    const prepared = await prepare(c, deps);
+    const prepared = await prepare(c, deps, turnTrace, "keepwarm");
     const { body, config, period, profile, selfProfile, usedMicros, extraMicros } = prepared;
     const { accountId, deviceId } = c.get("auth");
     if (selfProfile) {
       // The next turn goes to the self-hosted model, whose cache warms itself:
-      // nothing to write to Claude's cache, nothing to charge.
+      // nothing to write to Claude's cache, nothing to charge. Its span is marked dropped.
+      turnTrace.drop();
       return c.json({
         inputTokens: 0,
         cacheWriteTokens: 0,
@@ -370,6 +446,14 @@ export function proxyRoutes(deps: Deps) {
       });
     }
     const hashedProject = projectHash(deps.projectHashSalt, accountId, body.projectId);
+    turnTrace.routed({
+      reason: prepared.routeReason,
+      tierRequested: body.tier ?? null,
+      tier: prepared.tier,
+      escalatedFrom: body.escalatedFrom ?? null,
+      configVersion: config.version,
+      projectHash: hashedProject,
+    });
     // A prewarm writes the whole request to the cache, so it is admitted and held like a turn (input only).
     const reservation = await reserveTurn(
       deps.sql,
@@ -394,14 +478,19 @@ export function proxyRoutes(deps: Deps) {
       throw refused(deps, period, reservation, { account: accountId, run: body.runId });
     }
     const params = buildParams(profile, body.request, { effort: body.effort, maxOutputTokens: body.maxOutputTokens });
+    const attempt = turnTrace.attempt(profile.model, attemptParams(params));
     let usage;
     try {
       usage = await deps.upstream.prewarm(params);
     } catch (err) {
+      attempt.failed(err instanceof ApiError ? err.code : "unknown");
       await releaseTurn(deps.sql, accountId, reservation.id).catch(() => {});
       throw err;
     }
     const priced = priceUsage(config.doc, profile.model, usage as never);
+    const traced = { model: profile.model, priced, stopReason: "max_tokens", toolCalled: null };
+    attempt.succeeded(traced);
+    turnTrace.finished({ ...traced, latencyMs: Date.now() - started, firstTokenMs: null, attempts: 1 });
     const after = await recordUsage(
       deps.sql,
       {
@@ -437,7 +526,7 @@ export function proxyRoutes(deps: Deps) {
       creditsLeft: creditsLeft(config.doc, period, after),
       allowanceUsedPercent: percent(after.monthlyUsedMicros, period.limitMicros),
     });
-  });
+  }
 
   return app;
 }
