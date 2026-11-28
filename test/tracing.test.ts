@@ -68,6 +68,9 @@ describe("turn traces", () => {
     expect(first!.status.code).toBe(SpanStatusCode.ERROR);
     expect(second!.attributes).toMatchObject({ "gen_ai.provider.name": "anthropic", "keel.attempt.outcome": "ok" });
     expect(agentSpan().attributes).toMatchObject({ "keel.route.reason": "self_hosted_error", "keel.route.attempts": 2, "keel.route.served_by": "anthropic" });
+    // Phoenix's Sessions view shows these as the turn's human and AI messages.
+    expect(agentSpan().attributes["input.value"]).toBe("change, turn 0 · Qwen failed, Claude took over");
+    expect(agentSpan().attributes["output.value"]).toMatch(/^claude-[a-z0-9-]+ · end_turn · \$\d+\.\d{4} · \d+\.\ds · 2 attempts$/);
   });
 
   it("records a self-hosted turn as served by vLLM", async () => {
@@ -86,6 +89,7 @@ describe("turn traces", () => {
     expect(res.status).toBe(400);
     const root = agentSpan();
     expect(root.attributes["error.type"]).toBe("invalid_request");
+    expect(root.attributes["output.value"]).toBe("Not served: invalid_request");
     expect(root.status.code).toBe(SpanStatusCode.ERROR);
     expect(llmSpans()).toHaveLength(0);
   });

@@ -44,6 +44,24 @@ traces by changing the endpoint.
 Like the logs, traces never carry prompts, replies, tool inputs or the app's project id:
 only ids, the project hash, models, counts, costs and timings.
 
+In the **Sessions** view, each turn's human and AI messages are one-line summaries,
+not the conversation: for example `change, turn 1 · cheap tier · Qwen failed, Claude took over`
+and `claude-haiku-5-5 · called propose_changes · $0.0031 · 4.2s · 2 attempts`.
+
+## Cost in Phoenix
+
+Phoenix works out cost itself, from each model call's tokens and its own price table, and
+ignores the cost the server sends. Its table already has Claude's models. It has no price
+for Keel's self-hosted model, so Qwen turns show $0 until you add one:
+
+1. In Phoenix, open **Settings > Models** and click **Add model**.
+2. Name it `keel-qwen`, with the name pattern `^self:Qwen/` and provider `vllm`.
+3. Enter the prices Keel charges for it (`src/config/defaults.ts`): input $0.10,
+   output $0.50, cache read $0.01 and cache write $0.10, all per million tokens.
+
+These are the credit prices Keel charges, not what the GPU costs. The exact charge for
+every turn is still in `keel.cost_micros` on the turn and in `usage_ledger`.
+
 ## Deploying Phoenix on Railway
 
 1. **Database.** In the Railway project's Postgres, create a database for Phoenix, so its

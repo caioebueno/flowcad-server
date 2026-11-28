@@ -120,6 +120,17 @@ function usageAttributes(p: PricedUsage): Attributes {
   };
 }
 
+/** How each route reads in a turn's one-line summary. */
+const ROUTE_TEXT: Record<RouteReason, string> = {
+  tier_mid: "mid tier, straight to Claude",
+  tier_top: "top tier, straight to Claude",
+  self_hosted_first: "Qwen first",
+  self_hosted_error: "Qwen failed, Claude took over",
+  cooldown_skip: "Qwen cooling down, sent to Claude",
+  self_hosted_off: "no Qwen configured, sent to Claude",
+  self_hosted_not_live: "Qwen off for this task, sent to Claude",
+};
+
 /** One model call inside a turn. */
 export class AttemptSpan {
   private ended = false;
@@ -161,6 +172,9 @@ export class TurnTrace {
   private attempts = 0;
   private ended = false;
   private meta: Record<string, string | number | boolean> = {};
+  private taskType = "";
+  private turnIndex = 0;
+  private route: RouteInfo | null = null;
 
   constructor(kind: TurnStart["kind"]) {
     this.span = tracer().startSpan(kind, {
@@ -186,6 +200,27 @@ export class TurnTrace {
       "keel.turn_index": start.turnIndex,
     });
     this.addMeta({ task_type: start.taskType, run_id: start.runId, turn_index: start.turnIndex });
+    this.taskType = start.taskType;
+    this.turnIndex = start.turnIndex;
+  }
+
+  /**
+   * Phoenix's Sessions view shows a turn's `input.value` and `output.value` as
+   * the human and AI messages. Keel never sends prompts or replies, so these
+   * are one-line summaries of what was asked for and what answered.
+   */
+  private summarize(key: "input" | "output", parts: (string | null | false)[]) {
+    this.span.setAttributes({ [`${key}.value`]: parts.filter(Boolean).join(" · "), [`${key}.mime_type`]: "text/plain" });
+  }
+
+  private summarizeInput(route: RouteInfo) {
+    const asked = route.tierRequested && route.tierRequested !== route.tier ? ` (asked for ${route.tierRequested})` : "";
+    this.summarize("input", [
+      `${this.taskType}, turn ${this.turnIndex}`,
+      route.tier && `${route.tier} tier${asked}`,
+      route.escalatedFrom && `moved up from ${route.escalatedFrom}`,
+      ROUTE_TEXT[route.reason],
+    ]);
   }
 
   /** Phoenix shows `metadata` as a column and filters on its keys (metadata['route_reason'] == 'cooldown_skip'). */
@@ -206,12 +241,18 @@ export class TurnTrace {
       ...(route.escalatedFrom ? { "keel.escalated_from": route.escalatedFrom } : {}),
     });
     this.addMeta({ route_reason: route.reason, tier: route.tier, escalated_from: route.escalatedFrom });
+    this.route = route;
+    this.summarizeInput(route);
   }
 
   /** Changes the route reason, e.g. when the self-hosted model fails and Claude takes over. */
   rerouted(reason: RouteReason) {
     this.span.setAttribute("keel.route.reason", reason);
     this.addMeta({ route_reason: reason });
+    if (this.route) {
+      this.route = { ...this.route, reason };
+      this.summarizeInput(this.route);
+    }
   }
 
   /** Starts the span of one model call, a child of this turn. */
@@ -262,6 +303,13 @@ export class TurnTrace {
       ...(end.toolCalled ? { "keel.tool_called": end.toolCalled } : {}),
     });
     this.addMeta({ served_model: responseModel, stop_reason: end.stopReason, cost_usd: usd(end.priced.costMicros) });
+    this.summarize("output", [
+      responseModel,
+      end.toolCalled ? `called ${end.toolCalled}` : end.stopReason,
+      "$" + usd(end.priced.costMicros).toFixed(4),
+      `${(end.latencyMs / 1000).toFixed(1)}s`,
+      end.attempts > 1 && `${end.attempts} attempts`,
+    ]);
     if (end.stopReason === "upstream_error") this.span.setStatus({ code: SpanStatusCode.ERROR, message: "upstream_error" });
     this.span.end();
   }
@@ -281,6 +329,7 @@ export class TurnTrace {
     const code = typeof err === "object" && err && "code" in err && typeof err.code === "string" ? err.code : "internal_error";
     this.span.setAttributes({ "error.type": code });
     this.addMeta({ error: code });
+    this.summarize("output", [`Not served: ${code}`]);
     this.span.setStatus({ code: SpanStatusCode.ERROR, message: code });
     this.span.end();
   }
