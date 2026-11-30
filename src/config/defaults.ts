@@ -94,7 +94,9 @@ export const DEFAULT_CONFIG: ConfigDoc = {
   },
   toolAllowlist: {},
   limits: {
-    maxTurnsPerRun: 8,
+    // The app keeps a task to about 15 turns (reads, a checklist, a read-back);
+    // the cost cap below still bounds a run.
+    maxTurnsPerRun: 16,
     maxCostPerRunMicros: 1_000_000,
     maxCacheBreakpoints: 4,
     maxImages: 3,
@@ -135,17 +137,19 @@ export const DEFAULT_CONFIG: ConfigDoc = {
     taskProfiles: {
       ask: self(8_000, false),
       explain_more: self(8_000, false),
-      // Part builds and edits force a tool, so the schema keeps ops valid;
-      // thinking only made them slow and could run past the output cap.
-      change: self(16_000, false),
+      // Edits, typed requests and part builds think before they act: with it
+      // off, multi-part asks were done by half and replies claimed changes
+      // the card didn't make. The output cap is raised so thinking can't
+      // crowd out the tool call.
+      change: self(24_000, true),
       review: self(16_000, true),
       fix: self(16_000, true),
       advise: self(16_000, true),
       plan: self(16_000, true),
       retry_high: self(16_000, true),
       chore: self(1_000, false),
-      auto: self(16_000, false),
-      build: self(16_000, false),
+      auto: self(24_000, true),
+      build: self(24_000, true),
     },
   },
   // Tiered routing (Keel AI Routing guide). Off until the app sends tiers and

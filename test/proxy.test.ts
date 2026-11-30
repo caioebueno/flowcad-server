@@ -138,12 +138,12 @@ describe("POST /agent/turn", () => {
     expect((await turn(app, s.accessToken, other)).status).toBe(422);
   });
 
-  it("ends the 9th turn of a run with keel.error", async () => {
+  it("ends the 17th turn of a run with keel.error", async () => {
     const { app } = makeApp();
     const s = await signIn(app);
     const runId = "run-cap";
-    for (let i = 0; i < 8; i++) await readSse(await turn(app, s.accessToken, turnBody({ runId, turnIndex: i })));
-    const events = await readSse(await turn(app, s.accessToken, turnBody({ runId, turnIndex: 8 })));
+    for (let i = 0; i < 16; i++) await readSse(await turn(app, s.accessToken, turnBody({ runId, turnIndex: i })));
+    const events = await readSse(await turn(app, s.accessToken, turnBody({ runId, turnIndex: 16 })));
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({ event: "keel.error", data: { code: "run_limit_reached", limit: "turns" } });
   });

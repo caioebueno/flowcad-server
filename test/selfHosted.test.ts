@@ -29,12 +29,12 @@ describe("self-hosted model as primary", () => {
     expect(upstream.calls).toHaveLength(0);
     const p = selfHosted.calls[0] as unknown as Record<string, unknown>;
     expect(p.model).toBe(SELF);
-    expect(p.max_tokens).toBe(16_000);
-    // What actually goes to vLLM: no Claude-only fields, Qwen's thinking off for a change.
+    expect(p.max_tokens).toBe(24_000);
+    // What actually goes to vLLM: no Claude-only fields, Qwen's thinking on for a change.
     const sent = toSelfHostedParams(selfHosted.calls[0]!);
     expect(sent.thinking).toBeUndefined();
     expect(sent.fallbacks).toBeUndefined();
-    expect(sent.chat_template_kwargs).toEqual({ enable_thinking: false });
+    expect(sent.chat_template_kwargs).toEqual({ enable_thinking: true });
 
     // Priced like Haiku: $0.10 in, $0.50 out per MTok.
     const expected = 1000 * 0.1 + 200 * 0.5;
@@ -147,11 +147,13 @@ describe("request shaping for vLLM", () => {
 });
 
 describe("thinking per task type", () => {
-  it("is on for fixes and reviews, off for changes and chat", () => {
+  it("is on for fixes, reviews, changes, auto and builds, off for chat", () => {
     const req = { messages: [{ role: "user" as const, content: "hi" }] };
     const sh = DEFAULT_CONFIG.selfHosted!.taskProfiles;
     expect(toSelfHostedParams(buildParams(sh.fix!, req)).chat_template_kwargs).toEqual({ enable_thinking: true });
-    expect(toSelfHostedParams(buildParams(sh.change!, req)).chat_template_kwargs).toEqual({ enable_thinking: false });
+    expect(toSelfHostedParams(buildParams(sh.change!, req)).chat_template_kwargs).toEqual({ enable_thinking: true });
+    expect(toSelfHostedParams(buildParams(sh.auto!, req)).chat_template_kwargs).toEqual({ enable_thinking: true });
+    expect(toSelfHostedParams(buildParams(sh.build!, req)).chat_template_kwargs).toEqual({ enable_thinking: true });
     expect(toSelfHostedParams(buildParams(sh.ask!, req)).chat_template_kwargs).toEqual({ enable_thinking: false });
   });
 });
