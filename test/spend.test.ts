@@ -201,14 +201,14 @@ describe("run caps", () => {
     const s = await signIn(app);
     const runId = "run-concurrent";
     await db()`insert into usage_ledger (account_id, project_hash, thread_id, run_id, turn_index, task_type, model, stop_reason)
-      select ${s.account.id}, 'p', 't', ${runId}, n, 'change', 'm', 'end_turn' from generate_series(0, 6) as n`;
-    const responses = await Promise.all([7, 8, 9].map((i) => turn(app, s.accessToken, turnBody({ runId, turnIndex: i }))));
+      select ${s.account.id}, 'p', 't', ${runId}, n, 'change', 'm', 'end_turn' from generate_series(0, 14) as n`;
+    const responses = await Promise.all([15, 16, 17].map((i) => turn(app, s.accessToken, turnBody({ runId, turnIndex: i }))));
     release();
     const events = await Promise.all(responses.map(readSse));
     const capped = events.filter((e) => e[0]?.event === "keel.error" && e[0].data.code === "run_limit_reached");
     expect(capped).toHaveLength(2);
     const [n] = await db()<{ n: number }[]>`select count(*)::bigint as n from usage_ledger where run_id = ${runId}`;
-    expect(n!.n).toBe(8);
+    expect(n!.n).toBe(16);
   });
 
   it("don't count turns that failed before a reply", async () => {
@@ -227,7 +227,7 @@ describe("run caps", () => {
     upstream.stream = FakeUpstream.prototype.stream.bind(upstream);
     const events = await readSse(await turn(app, s.accessToken, turnBody({ runId, turnIndex: 8 })));
     expect(events.at(0)!.event).toBe("message_start");
-    expect(events.find((e) => e.event === "keel.usage")!.data).toMatchObject({ runTurnsLeft: 7 });
+    expect(events.find((e) => e.event === "keel.usage")!.data).toMatchObject({ runTurnsLeft: 15 });
   });
 });
 
