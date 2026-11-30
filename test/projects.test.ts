@@ -158,6 +158,23 @@ describe("project sync", () => {
     expect(again.body.results[0]).toMatchObject({ status: "applied", change: { deleted: false, revision: 3, data: { kind: "3mf" } } });
   });
 
+  it("syncs a note and its deletion to another device", async () => {
+    const { mac, laptop } = await twoDevices();
+    const projectId = randomUUID();
+    const noteId = randomUUID();
+    const text = "---\ntype: Calc\n---\n# Deck joist sizing\n\n2x10 SYP @ 16 in o.c.\n";
+    const pushed = await push(mac, [
+      { type: "project", id: projectId, baseRevision: 0, name: "Deck" },
+      { type: "record", projectId, collection: "note", id: noteId, baseRevision: 0, data: { file: "Deck joist sizing.md", text, lastEditor: "keel", editedAt: "2026-11-30T19:00:00Z" } },
+    ]);
+    expect(pushed.status).toBe(200);
+    expect(pushed.body.results[1]).toMatchObject({ status: "applied" });
+    const feed = await changes(laptop);
+    expect(feed.changes.find((c) => c.collection === "note")).toMatchObject({ id: noteId, data: { file: "Deck joist sizing.md", text } });
+    const gone = await push(laptop, [{ type: "record", projectId, collection: "note", id: noteId, baseRevision: 1, deleted: true }]);
+    expect(gone.body.results[0]).toMatchObject({ status: "applied", change: { deleted: true } });
+  });
+
   it("pages through changes", async () => {
     const { mac, laptop } = await twoDevices();
     const projectId = randomUUID();
