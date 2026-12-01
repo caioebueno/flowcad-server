@@ -1,6 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
 import type { BetaUsage } from "@anthropic-ai/sdk/resources/beta/messages/messages";
-import { baseTaskType, SELF_HOSTED_PREFIX, type ConfigDoc, type TaskProfile, type TaskType } from "../config/schema.js";
+import { BASE_TASK_OVERRIDES, baseTaskType, SELF_HOSTED_PREFIX, type ConfigDoc, type TaskProfile, type TaskType } from "../config/schema.js";
 import type { Plan } from "../billing/plans.js";
 import type { ModelRequest } from "./request.js";
 import { mapUpstreamError, type StreamEvent, type Upstream, type UpstreamParams } from "./upstream.js";
@@ -42,7 +42,9 @@ export function selfHostedProfile(config: ConfigDoc, plan: Plan, taskType: strin
   const sh = config.selfHosted;
   if (!sh?.enabled) return null;
   if (sh.plans && !sh.plans.includes(plan.id)) return null;
-  const profile = sh.taskProfiles[taskType as TaskType] ?? sh.taskProfiles[baseTaskType(taskType as TaskType)];
+  const type = taskType as TaskType;
+  const base = sh.taskProfiles[baseTaskType(type)];
+  const profile = sh.taskProfiles[type] ?? (base && { ...base, ...BASE_TASK_OVERRIDES[type] });
   return profile?.mode === "live" ? profile : null;
 }
 

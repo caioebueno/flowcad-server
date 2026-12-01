@@ -5,7 +5,7 @@ import { ApiError } from "../src/errors.js";
 import { applyOverrides, ConfigStore } from "../src/config/store.js";
 import { buildParams, type StreamEvent } from "../src/proxy/upstream.js";
 import { effectiveTier, routeTurn, tierProfile } from "../src/proxy/routing.js";
-import { markSelfHostedDown, selfHostedIsDown } from "../src/proxy/selfHosted.js";
+import { markSelfHostedDown, selfHostedIsDown, selfHostedProfile } from "../src/proxy/selfHosted.js";
 import { StreamUsage } from "../src/proxy/usage.js";
 import { authed, db, FakeUpstream, makeApp, readSse, signIn, textReply, turnBody } from "./helpers.js";
 
@@ -39,6 +39,16 @@ describe("tiered routing", () => {
     expect(parsed.taskProfiles.auto).toEqual(DEFAULT_CONFIG.taskProfiles.change);
     expect(parsed.taskProfiles.build).toEqual(DEFAULT_CONFIG.taskProfiles.change);
     expect(parsed.routing).toBeUndefined();
+  });
+
+  it("a stored config without compact uses chore's model with room for an 8,000-token summary", () => {
+    const { compact: _c, ...older } = DEFAULT_CONFIG.taskProfiles;
+    const sh = DEFAULT_CONFIG.selfHosted!;
+    const { compact: _s, ...olderSelf } = sh.taskProfiles;
+    const parsed = ConfigDocSchema.parse({ ...DEFAULT_CONFIG, taskProfiles: older, selfHosted: { ...sh, taskProfiles: olderSelf } });
+    expect(parsed.taskProfiles.compact).toEqual({ ...DEFAULT_CONFIG.taskProfiles.chore, maxOutputTokens: 8_000 });
+    const self = selfHostedProfile(parsed, { id: "pro" } as never, "compact");
+    expect(self).toMatchObject({ model: SELF, maxOutputTokens: 8_000, thinkingUpdates: false });
   });
 
   it("ignores the tier while routing is off, and raises it to the type's floor when on", () => {

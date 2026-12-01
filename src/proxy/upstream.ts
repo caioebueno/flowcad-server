@@ -80,10 +80,17 @@ export function buildParams(
 }
 
 /** Maps an Anthropic error to the service's own error codes. */
+/** Claude's "prompt is too long" and vLLM's "maximum context length" refusals. */
+const CONTEXT_TOO_LONG = /prompt is too long|maximum context length|context length|context window/i;
+
 export function mapUpstreamError(err: unknown): ApiError {
   if (err instanceof Anthropic.APIError) {
     const status = err.status ?? 0;
     if (status === 413) return new ApiError(413, "request_too_large", "Request too large for the model");
+    // Its own code, so the app can shrink the chat and send it again.
+    if (status === 400 && CONTEXT_TOO_LONG.test(err.message)) {
+      return new ApiError(400, "context_length_exceeded", "The conversation is too long for the model");
+    }
     if (status === 429 || status === 529 || status >= 500 || status === 0) {
       return new ApiError(503, "upstream_unavailable", "Claude is unavailable, retry shortly", { upstreamStatus: status });
     }

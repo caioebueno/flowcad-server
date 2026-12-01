@@ -25,6 +25,7 @@ export type ErrorCode =
   | "account_suspended"
   | "not_found"
   | "request_too_large"
+  | "context_length_exceeded"
   | "outside_task_profile"
   | "run_limit_reached"
   | "rate_limited"
