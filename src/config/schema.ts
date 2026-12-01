@@ -18,6 +18,8 @@ export const TASK_TYPES = [
   // Routing (Nov 28): a typed message whose job the model's first move decides, and one part of a parts card.
   "auto",
   "build",
+  // Shrinking a long chat (Dec 1): the app summarizes the conversation so far into one structured note.
+  "compact",
 ] as const;
 export type TaskType = (typeof TASK_TYPES)[number];
 
@@ -26,7 +28,15 @@ export type TaskType = (typeof TASK_TYPES)[number];
  * without a profile for one of them uses its base type's, so publishing a
  * new server never needs a config change first.
  */
-export const BASE_TASK_TYPE: Partial<Record<TaskType, TaskType>> = { auto: "change", build: "change" };
+export const BASE_TASK_TYPE: Partial<Record<TaskType, TaskType>> = { auto: "change", build: "change", compact: "chore" };
+
+/**
+ * What a newer task type changes from its base type's profile when a stored
+ * config doesn't list it. A summary needs more room than a chore's 1,000 tokens.
+ */
+export const BASE_TASK_OVERRIDES: Partial<Record<TaskType, { maxOutputTokens?: number; thinkingUpdates?: boolean }>> = {
+  compact: { maxOutputTokens: 8_000, thinkingUpdates: false },
+};
 
 /** The type whose settings stand in for a task type the config doesn't list. */
 export const baseTaskType = (t: TaskType): TaskType => BASE_TASK_TYPE[t] ?? t;
@@ -118,7 +128,9 @@ function fillNewTaskTypes(value: unknown): unknown {
   if (!value || typeof value !== "object" || Array.isArray(value)) return value;
   const profiles = { ...(value as Record<string, unknown>) };
   for (const [type, base] of Object.entries(BASE_TASK_TYPE)) {
-    if (profiles[type] === undefined && profiles[base] !== undefined) profiles[type] = profiles[base];
+    if (profiles[type] === undefined && profiles[base] !== undefined) {
+      profiles[type] = { ...(profiles[base] as object), ...BASE_TASK_OVERRIDES[type as TaskType] };
+    }
   }
   return profiles;
 }

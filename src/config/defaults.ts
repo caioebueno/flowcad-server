@@ -70,6 +70,8 @@ export const DEFAULT_CONFIG: ConfigDoc = {
     // profile here is what serves the cheap tier while the GPU is off.
     auto: haiku({ effort: "medium", maxOutputTokens: 32_000, taskBudgetTokens: 60_000 }),
     build: sonnet({ effort: "low", maxOutputTokens: 32_000, taskBudgetTokens: 60_000 }),
+    // Summarizing a long chat into one structured note, like Claude Code's compaction.
+    compact: haiku({ effort: "low", maxOutputTokens: 8_000, taskBudgetTokens: null }),
   },
   // USD per million tokens. Cache writes: 1.25x input (5 minute), 2x input (1 hour).
   // Fallback models are listed so a fallback-served turn is priced correctly.
@@ -150,6 +152,7 @@ export const DEFAULT_CONFIG: ConfigDoc = {
       chore: self(1_000, false),
       auto: self(24_000, true),
       build: self(24_000, true),
+      compact: self(8_000, false),
     },
   },
   // Tiered routing (Keel AI Routing guide). Off until the app sends tiers and
