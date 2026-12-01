@@ -220,6 +220,16 @@ describe("POST /agent/turn", () => {
     expect(await errorCode(res)).toBe("upstream_unavailable");
   });
 
+  it("names a too-long conversation so the app can shrink it", async () => {
+    const { mapUpstreamError } = await import("../src/proxy/upstream.js");
+    const claude = new Anthropic.BadRequestError(400, undefined, "prompt is too long: 210000 tokens > 200000 maximum", new Headers());
+    const vllm = new Anthropic.BadRequestError(400, undefined, "This model's maximum context length is 65536 tokens.", new Headers());
+    const other = new Anthropic.BadRequestError(400, undefined, "messages: roles must alternate", new Headers());
+    expect(mapUpstreamError(claude)).toMatchObject({ status: 400, code: "context_length_exceeded" });
+    expect(mapUpstreamError(vllm)).toMatchObject({ status: 400, code: "context_length_exceeded" });
+    expect(mapUpstreamError(other)).toMatchObject({ status: 502, code: "upstream_error" });
+  });
+
   it("sends keel.error when the stream breaks midway and still records usage", async () => {
     const upstream = new FakeUpstream();
     const { app } = makeApp({ upstream });
