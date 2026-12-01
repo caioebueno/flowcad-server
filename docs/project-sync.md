@@ -29,6 +29,7 @@ Collections and what goes in them:
 | `output` | `parts`, `bom`, `cut`, `print`, `steps`: the last computed output as JSON, so another Mac can show it before it recomputes. Rendered pages can be a blob |
 | `export` | One per export the person made (Build Pack PDF, STL, 3MF, CSV): `data: { name, kind, createdAt }`, `blob` = the file |
 | `version` | One per version (v1, v2…): `data: { label, sentence, createdAt }`, `blob` = that version's model zip, which keeps it from being cleaned up |
+| `note` | One per note (Markdown research: calcs, decisions, research, checks): `id` = the note's stable uuid, `data: { file, text, lastEditor, editedAt }`. A note is text, well under the 256 KB record cap, so there is no blob. Deleting a note is a delete mutation |
 
 ### The model package
 

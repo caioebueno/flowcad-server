@@ -7,7 +7,7 @@ import type { BlobStore } from "../storage/blobStore.js";
 import { log } from "../logger.js";
 
 /** What lives inside a project. Each is a set of records keyed by id. */
-export const COLLECTIONS = ["thread", "message", "document", "context", "file", "output", "export", "version"] as const;
+export const COLLECTIONS = ["thread", "message", "document", "context", "file", "output", "export", "version", "note"] as const;
 export type Collection = (typeof COLLECTIONS)[number];
 
 /** JSON in a record or a project's data. Bigger content goes in a blob. */
